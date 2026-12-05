@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "learn-lp"
 version = "0.1.0"
-description = "Interactive OR-Tools LP/MILP course for airline flight and maintenance schedule optimization"
+description = "Interactive PySCIPOpt LP/MILP course for airline flight and maintenance schedule optimization"
 authors = ["Learn LP <learner@example.com>"]
 readme = "README.md"
 packages = [
@@ -12,7 +12,7 @@ packages = [
 
 [tool.poetry.dependencies]
 python = "^3.11"
-ortools = "^9.10"
+pyscipopt = "^6.3"
 matplotlib = "^3.9"
 
 [tool.poetry.group.dev.dependencies]

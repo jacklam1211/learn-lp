@@ -3,7 +3,7 @@
 ## 1. Intuition: Why Hard Constraints Break Real Schedules
 In real airline schedule optimization, demand often exceeds runway or gate capacity during peak hours. If you write:
 $$\text{allocated}_b = \text{demand}_b \quad \text{AND} \quad \text{allocated}_b \le \text{cap}_b$$
-when $\text{demand}_b > \text{cap}_b$, the solver returns **`INFEASIBLE`**—and gives you no schedule at all!
+when $\text{demand}_b > \text{cap}_b$, the solver returns **`infeasible`**—and gives you no schedule at all!
 
 Instead, production airline models use **soft constraints (elastic variables / slack variables)** with explicit business penalties:
 - You *want* to serve all demand $D_b$.
@@ -32,34 +32,36 @@ $$\min \sum_{b \in B} \left( c_b \, x_b + p_b \, s_b \right)$$
 
 ## 3. Sensitivity Analysis: Shadow Prices & Reduced Costs
 
-Because this is a pure **LP** (continuous variables, solved by **GLOP**), every constraint has a **Dual Value (Shadow Price)** $\pi_i$:
+Because this is a pure **LP** (all continuous variables `vtype="C"`), every constraint has a **Dual Value (Shadow Price)** $\pi_i$:
 > **Shadow Price ($\pi_i$)**: How much the optimal objective changes if the right-hand side $b_i$ increases by $+1$ unit (while keeping the same basis).
 
 - In a **minimization** problem with $\le C_b$:
   - If a slot cap $x_b \le C_b$ is **not binding** ($x_b < C_b$), extra runway capacity has zero marginal value: $\pi_b = 0$.
-  - If $x_b \le C_b$ is **binding** ($x_b = C_b$) and raising $C_b$ by $1$ saves $\$490$ in total cost, GLOP reports `DualValue() == -490.0` (the objective goes *down* by $490$).
-- **Reduced Cost** (`var.ReducedCost()`): how much a variable's objective coefficient would have to improve before a zero-valued variable enters the basis.
+  - If $x_b \le C_b$ is **binding** ($x_b = C_b$) and raising $C_b$ by $1$ saves $\$490$ in total cost, `model.getDualSolVal(c)` reports `-490.0` (the objective goes *down* by $490$).
+- **Reduced Cost** (`model.getVarRedcost(v)`): how much a variable's objective coefficient would have to improve before a zero-valued variable enters the basis.
 
-> **Important MILP Caveat**: Shadow prices and reduced costs only exist for pure **LPs** (`GLOP`), not MILPs (`SCIP`), because integer jumps destroy smooth marginal derivatives!
+> **PySCIPOpt Presolve Note**: Because SCIP is a MIP-first solver, its presolver simplifies/aggregates LP rows by default. When extracting LP duals in PySCIPOpt, always turn off presolve, heuristics, and propagation (`setPresolve(OFF)`, `setHeuristics(OFF)`, `disablePropagation()`), and use `model.getDualSolVal(c)` (which handles both single-variable and multi-variable constraints).
+>
+> **Important MILP Caveat**: Shadow prices and reduced costs only exist for pure **LPs**, not MILPs, because integer jumps destroy smooth marginal derivatives!
 
 ---
 
-## 4. OR-Tools (`pywraplp`) ↔ Gurobi (`gurobipy`) Mapping
+## 4. PySCIPOpt ↔ Gurobi (`gurobipy`) Mapping
 
-| Concept | OR-Tools `pywraplp` (GLOP) | Gurobi `gurobipy` |
+| Concept | PySCIPOpt (pure LP, presolve off) | Gurobi `gurobipy` |
 | :--- | :--- | :--- |
-| Keep constraint ref | `c = solver.Add(x[b] <= cap, f"cap_{b}")` | `c = model.addConstr(x[b] <= cap, name=f"cap_{b}")` |
-| Shadow price (dual) | `c.DualValue()` | `c.Pi` |
-| Reduced cost | `x[b].ReducedCost()` | `x[b].RC` |
-| Constraint slack | `cap - x[b].solution_value()` | `c.Slack` |
+| Keep constraint ref | `c = model.addCons(x[b] <= cap, name=f"cap_{b}")` | `c = model.addConstr(x[b] <= cap, name=f"cap_{b}")` |
+| Shadow price (dual) | `model.getDualSolVal(c)` | `c.Pi` |
+| Reduced cost | `model.getVarRedcost(x[b])` | `x[b].RC` |
+| Constraint slack | `cap - model.getVal(x[b])` | `c.Slack` |
 
 ---
 
 ## 5. Exercise Instructions
 Implement `solve_slot_allocation(data: SlotData) -> SlotResult` in `modules/m02_sensitivity_soft_constraints/exercise.py`:
-- Build the LP with `GLOP`,
+- Build the LP with presolve/heuristics/propagation disabled,
 - Store references to each bank capacity constraint and the global cap constraint,
-- Extract `DualValue()` for `slot_shadow_prices`, `global_cap_shadow_price`, and `ReducedCost()` for `shortfall_reduced_costs`.
+- Extract `model.getDualSolVal(...)` for `slot_shadow_prices` and `global_cap_shadow_price`, and `model.getVarRedcost(...)` for `shortfall_reduced_costs`.
 
 Run:
 ```bash

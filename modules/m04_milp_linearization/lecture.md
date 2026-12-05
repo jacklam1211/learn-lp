@@ -1,7 +1,7 @@
 # Module 04 — MILP, Binary Decisions & Big-M Linearization
 
 ## 1. Intuition: From Fractional Flows to Yes/No Decisions
-You cannot assign $0.4$ of an Airbus A320 and $0.6$ of a Boeing 737 to a flight, nor can you open $0.25$ of a maintenance hangar. When variables must take integer or binary $\{0, 1\}$ values, we move from LP (**GLOP**) to **Mixed-Integer Linear Programming (MILP)** using **SCIP**.
+You cannot assign $0.4$ of an Airbus A320 and $0.6$ of a Boeing 737 to a flight, nor can you open $0.25$ of a maintenance hangar. When variables must take integer or binary $\{0, 1\}$ values, we move from pure LP to **Mixed-Integer Linear Programming (MILP)** using **PySCIPOpt**.
 
 ---
 
@@ -41,15 +41,15 @@ $$M_h = |\{ f \in F : \text{dest}(f) = h \}|$$
 
 ---
 
-## 4. OR-Tools (`pywraplp`) ↔ Gurobi (`gurobipy`) Mapping
+## 4. PySCIPOpt ↔ Gurobi (`gurobipy`) Mapping
 
-| Concept | OR-Tools `pywraplp` (SCIP) | Gurobi `gurobipy` |
+| Concept | PySCIPOpt | Gurobi `gurobipy` |
 | :--- | :--- | :--- |
-| Create MILP solver | `solver = pywraplp.Solver.CreateSolver("SCIP")` | `model = gp.Model("fleet_hangar")` |
-| Binary variable | `x = solver.BoolVar("x")` | `x = model.addVar(vtype=GRB.BINARY, name="x")` |
-| Integer variable | `n = solver.IntVar(0, 10, "n")` | `n = model.addVar(vtype=GRB.INTEGER, lb=0, ub=10)` |
-| Fix variable to 0 | `solver.Add(x == 0)` (or `ub=0`) | `x.UB = 0` or `model.addConstr(x == 0)` |
-| Round binary output | `x.solution_value() > 0.5` | `x.X > 0.5` |
+| Create MILP model | `model = Model("fleet_hangar"); model.hideOutput()` | `model = gp.Model("fleet_hangar")` |
+| Binary variable | `x = model.addVar("x", vtype="B")` | `x = model.addVar(vtype=GRB.BINARY, name="x")` |
+| Integer variable | `n = model.addVar("n", vtype="I", lb=0, ub=10)` | `n = model.addVar(vtype=GRB.INTEGER, lb=0, ub=10)` |
+| Fix variable to 0 | `model.addCons(x == 0)` | `x.UB = 0` or `model.addConstr(x == 0)` |
+| Round binary output | `model.getVal(x) > 0.5` | `x.X > 0.5` |
 
 ---
 

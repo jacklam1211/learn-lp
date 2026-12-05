@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ortools.linear_solver import pywraplp
+from pyscipopt import Model, quicksum
 
 from modules.m09_mip_theory_and_tuning.data import (
     CrewShiftData,
@@ -17,46 +17,44 @@ def _solve_base_model(
     linear_relaxation: bool,
     disaggregated: bool,
 ) -> tuple[str, float, int, dict[str, str], tuple[str, ...]]:
-    solver = pywraplp.Solver.CreateSolver("GLOP" if linear_relaxation else "SCIP")
-    if solver is None:
-        raise RuntimeError("Solver unavailable.")
+    model = Model("base_location")
+    model.hideOutput()
 
-    def mk_var(name: str):
-        return solver.NumVar(0.0, 1.0, name) if linear_relaxation else solver.BoolVar(name)
-
-    x = {(a, b): mk_var(f"x_{a}_{b}") for a in data.aircraft for b in data.bases}
-    y = {b: mk_var(f"y_{b}") for b in data.bases}
+    vtype = "C" if linear_relaxation else "B"
+    x = {(a, b): model.addVar(f"x_{a}_{b}", vtype=vtype, lb=0.0, ub=1.0) for a in data.aircraft for b in data.bases}
+    y = {b: model.addVar(f"y_{b}", vtype=vtype, lb=0.0, ub=1.0) for b in data.bases}
 
     for a in data.aircraft:
-        solver.Add(solver.Sum(x[a, b] for b in data.bases) == 1, f"cover_{a}")
+        model.addCons(quicksum(x[a, b] for b in data.bases) == 1, name=f"cover_{a}")
 
     for b in data.bases:
-        solver.Add(
-            solver.Sum(x[a, b] for a in data.aircraft) <= data.max_aircraft_per_base * y[b],
-            f"cap_{b}",
+        model.addCons(
+            quicksum(x[a, b] for a in data.aircraft) <= data.max_aircraft_per_base * y[b],
+            name=f"cap_{b}",
         )
         if disaggregated:
             for a in data.aircraft:
-                solver.Add(x[a, b] <= y[b], f"tight_{a}_{b}")
+                model.addCons(x[a, b] <= y[b], name=f"tight_{a}_{b}")
 
-    solver.Minimize(
-        solver.Sum(data.base_fixed_costs[b] * y[b] for b in data.bases)
-        + solver.Sum(data.assignment_costs[a, b] * x[a, b] for a in data.aircraft for b in data.bases)
+    model.setObjective(
+        quicksum(data.base_fixed_costs[b] * y[b] for b in data.bases)
+        + quicksum(data.assignment_costs[a, b] * x[a, b] for a in data.aircraft for b in data.bases),
+        "minimize",
     )
-    status = solver.Solve()
-    if status != pywraplp.Solver.OPTIMAL:
+    model.optimize()
+    if model.getStatus() != "optimal":
         return "INFEASIBLE", 0.0, 0, {}, ()
 
-    nodes = 0 if linear_relaxation else int(solver.nodes())
+    nodes = 0 if linear_relaxation else int(model.getNNodes())
     if linear_relaxation:
-        return "OPTIMAL", solver.Objective().Value(), nodes, {}, ()
+        return "OPTIMAL", model.getObjVal(), nodes, {}, ()
 
     assigned = {
-        a: next(b for b in data.bases if x[a, b].solution_value() > 0.5)
+        a: next(b for b in data.bases if model.getVal(x[a, b]) > 0.5)
         for a in data.aircraft
     }
-    open_bases = tuple(b for b in data.bases if y[b].solution_value() > 0.5)
-    return "OPTIMAL", solver.Objective().Value(), nodes, assigned, open_bases
+    open_bases = tuple(b for b in data.bases if model.getVal(y[b]) > 0.5)
+    return "OPTIMAL", model.getObjVal(), nodes, assigned, open_bases
 
 
 def compare_relaxation_tightness(data: MaintenanceBaseData) -> RelaxationComparisonResult:
@@ -87,64 +85,64 @@ def compare_relaxation_tightness(data: MaintenanceBaseData) -> RelaxationCompari
 
 
 def solve_crew_shift_allocation(data: CrewShiftData, break_symmetry: bool = True) -> CrewShiftResult:
-    solver = pywraplp.Solver.CreateSolver("SCIP")
-    if solver is None:
-        raise RuntimeError("SCIP solver unavailable.")
+    model = Model("crew_shift")
+    model.hideOutput()
 
     teams = range(data.num_teams)
-    active = {k: solver.BoolVar(f"active_{k}") for k in teams}
-    overtime = {k: solver.IntVar(0, data.max_overtime_hours, f"ot_{k}") for k in teams}
+    active = {k: model.addVar(f"active_{k}", vtype="B") for k in teams}
+    overtime = {k: model.addVar(f"ot_{k}", vtype="I", lb=0, ub=data.max_overtime_hours) for k in teams}
     assign = {
-        (t.task_id, k): solver.BoolVar(f"assign_{t.task_id}_{k}")
+        (t.task_id, k): model.addVar(f"assign_{t.task_id}_{k}", vtype="B")
         for t in data.tasks
         for k in teams
     }
 
     for t in data.tasks:
-        solver.Add(solver.Sum(assign[t.task_id, k] for k in teams) == 1, f"cover_{t.task_id}")
+        model.addCons(quicksum(assign[t.task_id, k] for k in teams) == 1, name=f"cover_{t.task_id}")
 
     workloads = {
-        k: solver.Sum(t.duration_hours * assign[t.task_id, k] for t in data.tasks)
+        k: quicksum(t.duration_hours * assign[t.task_id, k] for t in data.tasks)
         for k in teams
     }
 
     for k in teams:
-        solver.Add(
+        model.addCons(
             workloads[k] <= data.regular_hours_cap * active[k] + overtime[k],
-            f"cap_{k}",
+            name=f"cap_{k}",
         )
-        solver.Add(overtime[k] <= data.max_overtime_hours * active[k], f"ot_link_{k}")
+        model.addCons(overtime[k] <= data.max_overtime_hours * active[k], name=f"ot_link_{k}")
 
     if break_symmetry:
         for k in range(data.num_teams - 1):
-            solver.Add(active[k] >= active[k + 1], f"sym_act_{k}")
-            solver.Add(workloads[k] >= workloads[k + 1], f"sym_load_{k}")
+            model.addCons(active[k] >= active[k + 1], name=f"sym_act_{k}")
+            model.addCons(workloads[k] >= workloads[k + 1], name=f"sym_load_{k}")
 
-    solver.Minimize(
-        solver.Sum(
+    model.setObjective(
+        quicksum(
             data.team_fixed_cost * active[k] + data.overtime_cost_per_hour * overtime[k]
             for k in teams
-        )
+        ),
+        "minimize",
     )
 
-    status = solver.Solve()
-    if status != pywraplp.Solver.OPTIMAL:
+    model.optimize()
+    if model.getStatus() != "optimal":
         return CrewShiftResult("INFEASIBLE", 0.0, (), (), (), 0, 0)
 
     team_tasks = tuple(
-        tuple(t.task_id for t in data.tasks if assign[t.task_id, k].solution_value() > 0.5)
+        tuple(t.task_id for t in data.tasks if model.getVal(assign[t.task_id, k]) > 0.5)
         for k in teams
     )
     dur_map = {t.task_id: t.duration_hours for t in data.tasks}
     team_hours = tuple(sum(dur_map[tid] for tid in grp) for grp in team_tasks)
-    team_ot = tuple(int(round(overtime[k].solution_value())) for k in teams)
-    active_count = sum(1 for k in teams if active[k].solution_value() > 0.5)
+    team_ot = tuple(int(round(model.getVal(overtime[k]))) for k in teams)
+    active_count = sum(1 for k in teams if model.getVal(active[k]) > 0.5)
     return CrewShiftResult(
         status="OPTIMAL",
-        total_cost=solver.Objective().Value(),
+        total_cost=model.getObjVal(),
         team_tasks=team_tasks,
         team_hours=team_hours,
         team_overtime=team_ot,
         active_teams=active_count,
-        bb_nodes=int(solver.nodes()),
+        bb_nodes=int(model.getNNodes()),
     )

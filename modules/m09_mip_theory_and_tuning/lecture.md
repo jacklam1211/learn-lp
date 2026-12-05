@@ -1,9 +1,9 @@
 # Module 09 — MIP Theory, LP Relaxations, `IntVar` & Symmetry Breaking
 
 ## 1. How MIP Solvers Actually Work: Branch-and-Bound
-In Modules 04–08 you built Mixed-Integer Linear Programs (MILPs/MIPs) using `SCIP`. Under the hood, **SCIP** and **Gurobi** solve every MIP using **Branch-and-Bound** combined with **Cutting Planes**:
+In Modules 04–08 you built Mixed-Integer Linear Programs (MILPs/MIPs) using **PySCIPOpt**. Under the hood, **SCIP** and **Gurobi** solve every MIP using **Branch-and-Bound** combined with **Cutting Planes**:
 
-1. **LP Relaxation**: Drop all integer/binary requirements ($x \in \{0, 1\} \to x \in [0, 1]$) and solve the resulting continuous LP in milliseconds. Its objective gives the **Best Bound ($LB$ for minimization)**—no integer solution can ever be cheaper.
+1. **LP Relaxation**: Drop all integer/binary requirements ($x \in \{0, 1\} \to x \in [0, 1]$) and solve the continuous LP. Its objective gives the **Best Bound ($LB$ for minimization)**—no integer solution can ever be cheaper.
 2. **Branching**: Pick a fractional variable (e.g., $y_{\text{JFK}} = 0.75$) and split into two subproblems: $y_{\text{JFK}} = 0$ and $y_{\text{JFK}} = 1$.
 3. **Incumbent ($UB$) & Pruning**: Any integer-feasible leaf updates the best known solution ($UB$). Any branch whose LP relaxation bound $\ge UB$ is **pruned** immediately.
 4. **MIP Gap**: Search stops when $\text{Gap} = \frac{|UB - LB|}{\max(1, |UB|)} \le \text{MIPGap}$.
@@ -24,9 +24,9 @@ Consider assigning 6 aircraft $a \in A$ to maintenance bases $b \in B$ (fixed op
 
 ---
 
-## 3. General `IntVar` & Symmetry Breaking
+## 3. General Integer Variables (`vtype="I"`) & Symmetry Breaking
 
-Not every integer variable is binary (`BoolVar`). When modeling **integer overtime hours**, spare parts, or crew counts, use `IntVar(lb, ub, name)`.
+Not every integer variable is binary (`vtype="B"`). When modeling **integer overtime hours**, spare parts, or crew counts, use `model.addVar(..., vtype="I", lb=..., ub=...)`.
 
 ### The Symmetry Trap
 Suppose 4 **identical** maintenance teams $k \in \{0, 1, 2, 3\}$ can work regular shift ($R$ hours) plus integer overtime $o_k \in \{0, \dots, O_{\max}\}$:
@@ -40,15 +40,15 @@ $$z_k \ge z_{k+1} \quad \text{and} \quad \sum_{t} d_t \, w_{t, k} \ge \sum_{t} d
 
 ## 4. Production Gurobi (`gurobipy`) MIP Tuning Guide
 
-| Concept | OR-Tools `pywraplp` (SCIP) | Gurobi `gurobipy` |
+| Concept | PySCIPOpt | Gurobi `gurobipy` |
 | :--- | :--- | :--- |
-| Integer variable | `solver.IntVar(0, cap, "o")` | `m.addVar(lb=0, ub=cap, vtype=GRB.INTEGER)` |
-| B&B node count | `solver.nodes()` | `m.NodeCount` |
-| Gap tolerance | `limits/gap = 0.01` | `m.Params.MIPGap = 0.01` |
-| Search focus | SCIP emphasis string | `m.Params.MIPFocus = 1` (feas) / `2` (bound) |
+| Integer variable | `model.addVar("o", vtype="I", lb=0, ub=cap)` | `m.addVar(lb=0, ub=cap, vtype=GRB.INTEGER)` |
+| B&B node count | `model.getNNodes()` | `m.NodeCount` |
+| Gap tolerance | `model.setParam("limits/gap", 0.01)` | `m.Params.MIPGap = 0.01` |
+| Search focus | `model.setEmphasis(...)` | `m.Params.MIPFocus = 1` (feas) / `2` (bound) |
 | Symmetry detection | Built into SCIP presolve | `m.Params.Symmetry = 2` (aggressive) |
 | Cutting planes | Automatic Gomory/MIR cuts | `m.Params.Cuts = 2` |
-| Indicator constraint | Big-M `x <= M * y` | `m.addGenConstrIndicator(y, True, ...)` |
+| Indicator constraint | `model.addConsIndicator(...)` | `m.addGenConstrIndicator(y, True, ...)` |
 
 ---
 

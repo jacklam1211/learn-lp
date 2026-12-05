@@ -36,25 +36,25 @@ $$\min \sum_{(u, v) \in A} c_{uv} \, f_{uv}$$
 
 ---
 
-## 3. Why Does GLOP Return Integers Here Without Binary/Int Vars?
-Notice that `solve_ferry_flow` uses continuous `NumVar` in **GLOP**, yet optimal flows turn out to be exact integers (`1, 2, 3`)!
+## 3. Why Does Continuous LP Return Integers Here Without Binary/Int Vars?
+Notice that `solve_ferry_flow` uses continuous `vtype="C"` variables, yet optimal flows turn out to be exact integers (`1, 2, 3`)!
 This is a famous property called **Total Unimodularity**: when every constraint is pure flow conservation ($\text{Outflow} - \text{Inflow} = b_i$) and all supplies $b_i$ and capacities $U_{uv}$ are integers, **every corner of the LP polytope is automatically integer-valued**.
 
 ### Common Pitfall: Sign Convention Errors
-Writing $\text{Inflow} - \text{Outflow} = b_i$ when $b_i > 0$ means surplus aircraft flips the direction of every supply/demand node and causes immediate `INFEASIBLE` or backwards flows. Always verify:
+Writing $\text{Inflow} - \text{Outflow} = b_i$ when $b_i > 0$ means surplus aircraft flips the direction of every supply/demand node and causes immediate `infeasible` or backwards flows. Always verify:
 - Surplus ($b_i > 0$) $\implies$ more aircraft **leave** than enter $\implies \text{Out} - \text{In} = +b_i$.
 - Deficit ($b_i < 0$) $\implies$ more aircraft **enter** than leave $\implies \text{Out} - \text{In} = b_i < 0$.
 
 ---
 
-## 4. OR-Tools (`pywraplp`) ↔ Gurobi (`gurobipy`) Mapping
+## 4. PySCIPOpt ↔ Gurobi (`gurobipy`) Mapping
 
-| Concept | OR-Tools `pywraplp` (GLOP) | Gurobi `gurobipy` |
+| Concept | PySCIPOpt | Gurobi `gurobipy` |
 | :--- | :--- | :--- |
-| Arc dict vars | `f[(u, v)] = solver.NumVar(0, cap, ...)` | `f = model.addVars(arcs, ub=caps, name="f")` |
-| Outflow sum | `solver.Sum(f[a] for a in out_arcs[i])` | `f.sum(i, "*")` |
-| Inflow sum | `solver.Sum(f[a] for a in in_arcs[i])` | `f.sum("*", i)` |
-| Flow balance | `solver.Add(out - inf == supply[i])` | `model.addConstrs((f.sum(i,"*") - f.sum("*",i) == b[i] for i in N))` |
+| Arc dict vars | `f[(u, v)] = model.addVar(..., vtype="C", lb=0, ub=cap)` | `f = model.addVars(arcs, ub=caps, name="f")` |
+| Outflow sum | `quicksum(f[a] for a in out_arcs[i])` | `gp.quicksum(...)` or `f.sum(i, "*")` |
+| Inflow sum | `quicksum(f[a] for a in in_arcs[i])` | `gp.quicksum(...)` or `f.sum("*", i)` |
+| Flow balance | `model.addCons(out - inf == supply[i], name=...)` | `model.addConstrs((f.sum(i,"*") - f.sum("*",i) == b[i] for i in N))` |
 
 ---
 

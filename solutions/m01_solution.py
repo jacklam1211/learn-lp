@@ -2,38 +2,37 @@
 
 from __future__ import annotations
 
-from ortools.linear_solver import pywraplp
+from pyscipopt import Model
 
 from modules.m01_lp_foundations.data import FuelBlendData, FuelBlendResult
 
 
 def solve_fuel_blend(data: FuelBlendData) -> FuelBlendResult:
-    solver = pywraplp.Solver.CreateSolver("GLOP")
-    if solver is None:
-        raise RuntimeError("GLOP solver unavailable.")
+    model = Model("fuel_blend")
+    model.hideOutput()
 
-    jet = solver.NumVar(0.0, data.jet_capacity_liters, "jet_liters")
-    saf = solver.NumVar(0.0, data.saf_capacity_liters, "saf_liters")
+    jet = model.addVar("jet_liters", vtype="C", lb=0.0, ub=data.jet_capacity_liters)
+    saf = model.addVar("saf_liters", vtype="C", lb=0.0, ub=data.saf_capacity_liters)
 
-    solver.Add(jet + saf >= data.min_total_liters, "min_total_uplift")
-    solver.Add((1.0 - data.min_saf_ratio) * saf - data.min_saf_ratio * jet >= 0.0, "min_saf_blend")
-    solver.Add(
+    model.addCons(jet + saf >= data.min_total_liters, name="min_total_uplift")
+    model.addCons((1.0 - data.min_saf_ratio) * saf - data.min_saf_ratio * jet >= 0.0, name="min_saf_blend")
+    model.addCons(
         data.jet_co2_kg_per_liter * jet + data.saf_co2_kg_per_liter * saf <= data.max_co2_kg,
-        "co2_cap",
+        name="co2_cap",
     )
 
-    solver.Minimize(data.jet_cost_per_liter * jet + data.saf_cost_per_liter * saf)
-    status = solver.Solve()
-    if status != pywraplp.Solver.OPTIMAL:
+    model.setObjective(data.jet_cost_per_liter * jet + data.saf_cost_per_liter * saf, "minimize")
+    model.optimize()
+    if model.getStatus() != "optimal":
         return FuelBlendResult(status="INFEASIBLE", jet_liters=0.0, saf_liters=0.0, total_cost=0.0, total_co2_kg=0.0)
 
-    jet_val = jet.solution_value()
-    saf_val = saf.solution_value()
+    jet_val = model.getVal(jet)
+    saf_val = model.getVal(saf)
     co2_val = jet_val * data.jet_co2_kg_per_liter + saf_val * data.saf_co2_kg_per_liter
     return FuelBlendResult(
         status="OPTIMAL",
         jet_liters=jet_val,
         saf_liters=saf_val,
-        total_cost=solver.Objective().Value(),
+        total_cost=model.getObjVal(),
         total_co2_kg=co2_val,
     )

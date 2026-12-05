@@ -10,7 +10,7 @@ from modules.m08_capstone_optimizer.data import DEFAULT_DATA, IMPOSSIBLE_HOURS_D
 
 def test_integrated_schedule_beats_baseline_and_respects_all_aviation_rules():
     solve_integrated_schedule = load_solver("08", "solve_integrated_schedule")
-    res = solve_integrated_schedule(DEFAULT_DATA, time_limit_ms=10_000)
+    res = solve_integrated_schedule(DEFAULT_DATA, time_limit_sec=10.0)
     assert res.status in {"OPTIMAL", "FEASIBLE"}
     assert len(res.cancelled_flights) == 0, f"Unexpected cancellations: {res.cancelled_flights}"
     assert res.mip_gap <= 0.01 + 1e-6

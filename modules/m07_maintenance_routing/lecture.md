@@ -44,12 +44,12 @@ $$\sum_{t \in T} \sum_{\substack{(i', j') \text{ at base } b \\ \text{arr}_{i'} 
 
 ---
 
-## 3. OR-Tools (`pywraplp`) ↔ Gurobi (`gurobipy`) Mapping
+## 3. PySCIPOpt ↔ Gurobi (`gurobipy`) Mapping
 
-| Concept | OR-Tools `pywraplp` (SCIP) | Gurobi `gurobipy` |
+| Concept | PySCIPOpt | Gurobi `gurobipy` |
 | :--- | :--- | :--- |
-| Continuous counter | `solver.NumVar(0.0, H_max, ...)` | `model.addVar(lb=0.0, ub=H_max)` |
-| Indicator / Big-M | Explicit Big-M constraint | Same Big-M (or `model.addGenConstrIndicator`) |
+| Continuous counter | `model.addVar(..., vtype="C", lb=0.0, ub=H_max)` | `model.addVar(lb=0.0, ub=H_max)` |
+| Indicator / Big-M | Explicit Big-M or `model.addConsIndicator(...)` | Same Big-M, or `model.addGenConstrIndicator` |
 | Bay overlap check | Interval sweep at event times `i.arr_min` | Same event-sweep constraint |
 
 ---

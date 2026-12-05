@@ -43,14 +43,14 @@ $$\min \sum_{t \in T, \, f \in F} c_{t, f} \left( s_{t, f} + \sum_{i \to f} y_{t
 
 ---
 
-## 4. OR-Tools (`pywraplp`) ↔ Gurobi (`gurobipy`) Mapping
+## 4. PySCIPOpt ↔ Gurobi (`gurobipy`) Mapping
 
-| Concept | OR-Tools `pywraplp` (SCIP) | Gurobi `gurobipy` |
+| Concept | PySCIPOpt | Gurobi `gurobipy` |
 | :--- | :--- | :--- |
 | Feasible arc list | `conns = [(i, j) for ...]` | `arcs = gp.tuplelist(conns)` |
-| Connection vars | `y[(t, i, j)] = solver.BoolVar(...)` | `y = model.addVars(T, arcs, vtype=GRB.BINARY)` |
+| Connection vars | `y[(t, i, j)] = model.addVar(..., vtype="B")` | `y = model.addVars(T, arcs, vtype=GRB.BINARY)` |
+| Sum helper | `quicksum(terms)` | `gp.quicksum(terms)` |
 | Outgoing filter | `[j for (ii, j) in conns if ii == f]` | `arcs.select(f, "*")` |
-| Incoming filter | `[i for (i, jj) in conns if jj == f]` | `arcs.select("*", f)` |
 
 ---
 

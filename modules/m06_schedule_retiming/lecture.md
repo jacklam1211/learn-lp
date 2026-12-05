@@ -27,13 +27,13 @@ Exactly **one** retiming copy on **one** tail is flown, OR the flight is cancell
 
 ---
 
-## 3. OR-Tools (`pywraplp`) ↔ Gurobi (`gurobipy`) Mapping
+## 3. PySCIPOpt ↔ Gurobi (`gurobipy`) Mapping
 
-| Concept | OR-Tools `pywraplp` (SCIP) | Gurobi `gurobipy` |
+| Concept | PySCIPOpt | Gurobi `gurobipy` |
 | :--- | :--- | :--- |
 | Copy node key | `(flight_id, shift_min)` tuple | Same Python tuple key in `tuplelist` |
 | Prune curfew | Skip copy in comprehension | `if not in_curfew(f, shift)` |
-| Cancel variable | `z[fid] = solver.BoolVar(...)` | `z = model.addVars(F, vtype=GRB.BINARY)` |
+| Cancel variable | `z[fid] = model.addVar(..., vtype="B")` | `z = model.addVars(F, vtype=GRB.BINARY)` |
 | Swap penalty | Add `swap_pen` if `t != f.base_tail` | Same coefficient in `setObjective` |
 
 ---

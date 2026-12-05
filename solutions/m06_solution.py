@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ortools.linear_solver import pywraplp
+from pyscipopt import Model, quicksum
 
 from modules.m06_schedule_retiming.data import AssignedLeg, RetimingData, RetimingResult
 
@@ -15,15 +15,13 @@ def _in_curfew(airport: str, t_min: int, curfews: dict[str, tuple[int, int]]) ->
 
 
 def solve_schedule_retiming(data: RetimingData) -> RetimingResult:
-    solver = pywraplp.Solver.CreateSolver("SCIP")
-    if solver is None:
-        raise RuntimeError("SCIP solver unavailable.")
+    model = Model("schedule_retiming")
+    model.hideOutput()
 
     baseline_cost = sum(data.operating_costs[f.base_tail, f.flight_id] for f in data.flights)
     forbidden = set(data.forbidden_tail_flights)
     fmap = {f.flight_id: f for f in data.flights}
 
-    # Valid (flight_id, shift_min) copies outside curfews
     copies: list[tuple[str, int]] = []
     for f in data.flights:
         for s in f.allowed_shifts:
@@ -31,7 +29,6 @@ def solve_schedule_retiming(data: RetimingData) -> RetimingResult:
             if not _in_curfew(f.origin, dep, data.curfews) and not _in_curfew(f.dest, arr, data.curfews):
                 copies.append((f.flight_id, s))
 
-    # Feasible connections between copies
     conns: list[tuple[tuple[str, int], tuple[str, int]]] = []
     for fid1, s1 in copies:
         f1 = fmap[fid1]
@@ -53,13 +50,13 @@ def solve_schedule_retiming(data: RetimingData) -> RetimingResult:
             if (tid, fid) in forbidden:
                 continue
             if fmap[fid].origin == t.start_airport:
-                start[tid, fid, s] = solver.BoolVar(f"s_{tid}_{fid}_{s}")
-            end[tid, fid, s] = solver.BoolVar(f"e_{tid}_{fid}_{s}")
+                start[tid, fid, s] = model.addVar(f"s_{tid}_{fid}_{s}", vtype="B")
+            end[tid, fid, s] = model.addVar(f"e_{tid}_{fid}_{s}", vtype="B")
         for c1, c2 in conns:
             if (tid, c1[0]) not in forbidden and (tid, c2[0]) not in forbidden:
-                conn[tid, c1, c2] = solver.BoolVar(f"y_{tid}_{c1[0]}_{c1[1]}_{c2[0]}_{c2[1]}")
+                conn[tid, c1, c2] = model.addVar(f"y_{tid}_{c1[0]}_{c1[1]}_{c2[0]}_{c2[1]}", vtype="B")
 
-    cancel = {f.flight_id: solver.BoolVar(f"cancel_{f.flight_id}") for f in data.flights}
+    cancel = {f.flight_id: model.addVar(f"cancel_{f.flight_id}", vtype="B") for f in data.flights}
 
     def incoming(tid: str, c: tuple[str, int]):
         fid, s = c
@@ -69,7 +66,7 @@ def solve_schedule_retiming(data: RetimingData) -> RetimingResult:
         for c1, c2 in conns:
             if c2 == c and (tid, c1, c2) in conn:
                 terms.append(conn[tid, c1, c2])
-        return solver.Sum(terms)
+        return quicksum(terms)
 
     def outgoing(tid: str, c: tuple[str, int]):
         fid, s = c
@@ -79,25 +76,23 @@ def solve_schedule_retiming(data: RetimingData) -> RetimingResult:
         for c1, c2 in conns:
             if c1 == c and (tid, c1, c2) in conn:
                 terms.append(conn[tid, c1, c2])
-        return solver.Sum(terms)
+        return quicksum(terms)
 
-    # 1. Coverage + cancellation
     for f in data.flights:
         fcopies = [c for c in copies if c[0] == f.flight_id]
-        solver.Add(
-            solver.Sum(incoming(t.tail_id, c) for t in data.tails for c in fcopies) + cancel[f.flight_id] == 1,
-            f"cover_{f.flight_id}",
+        model.addCons(
+            quicksum(incoming(t.tail_id, c) for t in data.tails for c in fcopies) + cancel[f.flight_id] == 1,
+            name=f"cover_{f.flight_id}",
         )
 
-    # 2. Per-tail flow conservation & 3. At most 1 start
     for t in data.tails:
         tid = t.tail_id
         for c in copies:
             if (tid, c[0]) not in forbidden:
-                solver.Add(incoming(tid, c) == outgoing(tid, c), f"flow_{tid}_{c[0]}_{c[1]}")
-        solver.Add(
-            solver.Sum(start[tid, fid, s] for (tid2, fid, s) in start if tid2 == tid) <= 1,
-            f"one_start_{tid}",
+                model.addCons(incoming(tid, c) == outgoing(tid, c), name=f"flow_{tid}_{c[0]}_{c[1]}")
+        model.addCons(
+            quicksum(start[tid, fid, s] for (tid2, fid, s) in start if tid2 == tid) <= 1,
+            name=f"one_start_{tid}",
         )
 
     obj_terms = []
@@ -116,15 +111,15 @@ def solve_schedule_retiming(data: RetimingData) -> RetimingResult:
     for f in data.flights:
         obj_terms.append(data.cancel_penalty * cancel[f.flight_id])
 
-    solver.Minimize(solver.Sum(obj_terms))
-    status = solver.Solve()
-    if status != pywraplp.Solver.OPTIMAL:
+    model.setObjective(quicksum(obj_terms), "minimize")
+    model.optimize()
+    if model.getStatus() != "optimal":
         return RetimingResult("INFEASIBLE", {}, (), baseline_cost, 0.0)
 
     assigned: dict[str, AssignedLeg] = {}
     cancelled: list[str] = []
     for f in data.flights:
-        if cancel[f.flight_id].solution_value() > 0.5:
+        if model.getVal(cancel[f.flight_id]) > 0.5:
             cancelled.append(f.flight_id)
             continue
         for t in data.tails:
@@ -136,10 +131,10 @@ def solve_schedule_retiming(data: RetimingData) -> RetimingResult:
                     continue
                 val = 0.0
                 if (tid, fid, s) in start:
-                    val += start[tid, fid, s].solution_value()
+                    val += model.getVal(start[tid, fid, s])
                 for c1, c2 in conns:
                     if c2 == (fid, s) and (tid, c1, c2) in conn:
-                        val += conn[tid, c1, c2].solution_value()
+                        val += model.getVal(conn[tid, c1, c2])
                 if val > 0.5:
                     assigned[fid] = AssignedLeg(
                         flight_id=fid,
@@ -154,5 +149,5 @@ def solve_schedule_retiming(data: RetimingData) -> RetimingResult:
         assigned_legs=assigned,
         cancelled_flights=tuple(cancelled),
         baseline_cost=baseline_cost,
-        total_cost=solver.Objective().Value(),
+        total_cost=model.getObjVal(),
     )

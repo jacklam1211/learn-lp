@@ -9,7 +9,7 @@ A **Linear Program (LP)** has three ingredients:
 3. **Linear Constraints**: inequalities or equalities ($a_1 x_1 + a_2 x_2 \le b$) carving out a convex polygon (or polytope in higher dimensions) called the **feasible region**.
 
 ### Why Do Optimal Solutions Live at Corners?
-Because both the objective and all constraints are flat (linear), pushing a flat cost line across a convex polygon always hits an extreme **vertex (corner point)** last before leaving the feasible region. That is why the **Simplex** algorithm walks along polygon edges from corner to corner, and why **GLOP** (Google's Linear Optimization Package) solves huge LPs in milliseconds.
+Because both the objective and all constraints are flat (linear), pushing a flat cost line across a convex polygon always hits an extreme **vertex (corner point)** last before leaving the feasible region. That is why the **Simplex** algorithm walks along polygon edges from corner to corner, and why **SCIP** (via **PySCIPOpt**) solves LPs at the root node in milliseconds.
 
 ```text
 SAF (x_saf)
@@ -52,23 +52,25 @@ $$\min \; c_{\text{jet}} \, x_{\text{jet}} + c_{\text{saf}} \, x_{\text{saf}}$$
 
 ---
 
-## 4. OR-Tools (`pywraplp`) ↔ Gurobi (`gurobipy`) Mapping
+## 4. PySCIPOpt ↔ Gurobi (`gurobipy`) Mapping
 
-| Concept | OR-Tools `pywraplp` (GLOP) | Gurobi `gurobipy` |
+Notice how closely **PySCIPOpt** mirrors **Gurobi (`gurobipy`)**—making your onboarding seamless:
+
+| Concept | PySCIPOpt | Gurobi `gurobipy` |
 | :--- | :--- | :--- |
-| Create LP model | `solver = pywraplp.Solver.CreateSolver("GLOP")` | `model = gp.Model("fuel_blend")` |
-| Continuous var | `x = solver.NumVar(0.0, cap, "jet")` | `x = model.addVar(lb=0.0, ub=cap, name="jet")` |
-| Add constraint | `solver.Add(x + y >= demand, "demand")` | `model.addConstr(x + y >= demand, name="demand")` |
-| Minimize objective | `solver.Minimize(c1 * x + c2 * y)` | `model.setObjective(c1 * x + c2 * y, GRB.MINIMIZE)` |
-| Solve | `status = solver.Solve()` | `model.optimize()` |
-| Check optimal | `status == pywraplp.Solver.OPTIMAL` | `model.Status == GRB.OPTIMAL` |
-| Read value | `x.solution_value()` | `x.X` |
-| Objective value | `solver.Objective().Value()` | `model.ObjVal` |
+| Create model | `model = Model("fuel_blend"); model.hideOutput()` | `model = gp.Model("fuel_blend")` |
+| Continuous var | `x = model.addVar("jet", vtype="C", lb=0.0, ub=cap)` | `x = model.addVar(lb=0.0, ub=cap, name="jet")` |
+| Add constraint | `model.addCons(x + y >= demand, name="demand")` | `model.addConstr(x + y >= demand, name="demand")` |
+| Minimize objective | `model.setObjective(c1 * x + c2 * y, "minimize")` | `model.setObjective(c1 * x + c2 * y, GRB.MINIMIZE)` |
+| Solve | `model.optimize()` | `model.optimize()` |
+| Check optimal | `model.getStatus() == "optimal"` | `model.Status == GRB.OPTIMAL` |
+| Read value | `model.getVal(x)` | `x.X` |
+| Objective value | `model.getObjVal()` | `model.ObjVal` |
 
 ---
 
 ## 5. Exercise Instructions
-Open `modules/m01_lp_foundations/exercise.py` and implement `solve_fuel_blend(data: FuelBlendData) -> FuelBlendResult` using `pywraplp.Solver.CreateSolver("GLOP")`.
+Open `modules/m01_lp_foundations/exercise.py` and implement `solve_fuel_blend(data: FuelBlendData) -> FuelBlendResult` using `pyscipopt.Model`.
 
 Run checks and plot the 2D feasible region:
 ```bash

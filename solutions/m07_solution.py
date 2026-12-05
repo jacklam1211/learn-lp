@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from ortools.linear_solver import pywraplp
+from pyscipopt import Model, quicksum
 
 from modules.m07_maintenance_routing.data import MaintenanceCheck, MaintenanceData, MaintenanceResult
 
 
 def solve_maintenance_routing(data: MaintenanceData) -> MaintenanceResult:
-    solver = pywraplp.Solver.CreateSolver("SCIP")
-    if solver is None:
-        raise RuntimeError("SCIP solver unavailable.")
+    model = Model("maintenance_routing")
+    model.hideOutput()
 
     fids = [f.flight_id for f in data.flights]
     fmap = {f.flight_id: f for f in data.flights}
@@ -36,25 +35,25 @@ def solve_maintenance_routing(data: MaintenanceData) -> MaintenanceResult:
     for t in data.tails:
         for f in data.flights:
             if f.origin == t.start_airport and t.init_hours + f.block_hours <= H_max + 1e-6:
-                start[t.tail_id, f.flight_id] = solver.BoolVar(f"s_{t.tail_id}_{f.flight_id}")
+                start[t.tail_id, f.flight_id] = model.addVar(f"s_{t.tail_id}_{f.flight_id}", vtype="B")
 
     conn = {
-        (t.tail_id, i, j): solver.BoolVar(f"y_{t.tail_id}_{i}_{j}")
+        (t.tail_id, i, j): model.addVar(f"y_{t.tail_id}_{i}_{j}", vtype="B")
         for t in data.tails
         for (i, j) in conns
     }
     end = {
-        (t.tail_id, fid): solver.BoolVar(f"e_{t.tail_id}_{fid}")
+        (t.tail_id, fid): model.addVar(f"e_{t.tail_id}_{fid}", vtype="B")
         for t in data.tails
         for fid in fids
     }
     maint = {
-        (t.tail_id, i, j): solver.BoolVar(f"m_{t.tail_id}_{i}_{j}")
+        (t.tail_id, i, j): model.addVar(f"m_{t.tail_id}_{i}_{j}", vtype="B")
         for t in data.tails
         for (i, j) in maint_conns
     }
     cum_hours = {
-        (t.tail_id, fid): solver.NumVar(0.0, H_max, f"h_{t.tail_id}_{fid}")
+        (t.tail_id, fid): model.addVar(f"h_{t.tail_id}_{fid}", vtype="C", lb=0.0, ub=H_max)
         for t in data.tails
         for fid in fids
     }
@@ -66,45 +65,44 @@ def solve_maintenance_routing(data: MaintenanceData) -> MaintenanceResult:
         for i, j in conns:
             if j == fid:
                 terms.append(conn[tid, i, j])
-        return solver.Sum(terms)
+        return quicksum(terms)
 
     def outgoing(tid: str, fid: str):
         terms = [end[tid, fid]]
         for i, j in conns:
             if i == fid:
                 terms.append(conn[tid, i, j])
-        return solver.Sum(terms)
+        return quicksum(terms)
 
     for fid in fids:
-        solver.Add(solver.Sum(incoming(t.tail_id, fid) for t in data.tails) == 1, f"cover_{fid}")
+        model.addCons(quicksum(incoming(t.tail_id, fid) for t in data.tails) == 1, name=f"cover_{fid}")
 
     for t in data.tails:
         tid = t.tail_id
         for fid in fids:
-            solver.Add(incoming(tid, fid) == outgoing(tid, fid), f"flow_{tid}_{fid}")
+            model.addCons(incoming(tid, fid) == outgoing(tid, fid), name=f"flow_{tid}_{fid}")
             if (tid, fid) in start:
-                solver.Add(
+                model.addCons(
                     cum_hours[tid, fid] >= (t.init_hours + fmap[fid].block_hours) * start[tid, fid],
-                    f"init_h_{tid}_{fid}",
+                    name=f"init_h_{tid}_{fid}",
                 )
-        solver.Add(
-            solver.Sum(start[tid, fid] for fid in fids if (tid, fid) in start) <= 1,
-            f"one_start_{tid}",
+        model.addCons(
+            quicksum(start[tid, fid] for fid in fids if (tid, fid) in start) <= 1,
+            name=f"one_start_{tid}",
         )
 
         for i, j in conns:
             dur_j = fmap[j].block_hours
             m_var = maint[tid, i, j] if (tid, i, j) in maint else 0
             if (tid, i, j) in maint:
-                solver.Add(maint[tid, i, j] <= conn[tid, i, j], f"m_link_{tid}_{i}_{j}")
-            solver.Add(
+                model.addCons(maint[tid, i, j] <= conn[tid, i, j], name=f"m_link_{tid}_{i}_{j}")
+            model.addCons(
                 cum_hours[tid, j]
                 >= cum_hours[tid, i] + dur_j - (H_max + dur_j) * (1 - conn[tid, i, j]) - H_max * m_var,
-                f"h_prop_{tid}_{i}_{j}",
+                name=f"h_prop_{tid}_{i}_{j}",
             )
-            solver.Add(cum_hours[tid, j] >= dur_j * conn[tid, i, j], f"h_min_{tid}_{i}_{j}")
+            model.addCons(cum_hours[tid, j] >= dur_j * conn[tid, i, j], name=f"h_min_{tid}_{i}_{j}")
 
-    # Hangar capacity per base and maintenance start time
     for base in data.maint_bases:
         base_arcs = [(i, j) for (i, j) in maint_conns if fmap[i].dest == base]
         start_times = sorted({fmap[i].arr_min for i, _ in base_arcs})
@@ -116,18 +114,18 @@ def solve_maintenance_routing(data: MaintenanceData) -> MaintenanceResult:
                 if fmap[i].arr_min <= tau < fmap[i].arr_min + data.maint_duration_min
             ]
             if overlapping:
-                solver.Add(solver.Sum(overlapping) <= data.hangar_capacity[base], f"hangar_{base}_{tau}")
+                model.addCons(quicksum(overlapping) <= data.hangar_capacity[base], name=f"hangar_{base}_{tau}")
 
-    op_expr = solver.Sum(
+    op_expr = quicksum(
         data.operating_costs[t.tail_id, fid] * incoming(t.tail_id, fid)
         for t in data.tails
         for fid in fids
     )
-    maint_expr = data.maint_cost * solver.Sum(maint.values())
-    solver.Minimize(op_expr + maint_expr)
+    maint_expr = data.maint_cost * quicksum(maint.values())
+    model.setObjective(op_expr + maint_expr, "minimize")
 
-    status = solver.Solve()
-    if status != pywraplp.Solver.OPTIMAL:
+    model.optimize()
+    if model.getStatus() != "optimal":
         return MaintenanceResult("INFEASIBLE", {}, (), {}, 0.0, 0.0, 0.0)
 
     tail_routes: dict[str, tuple[str, ...]] = {}
@@ -137,18 +135,18 @@ def solve_maintenance_routing(data: MaintenanceData) -> MaintenanceResult:
     for t in data.tails:
         tid = t.tail_id
         cur = next(
-            (fid for fid in fids if (tid, fid) in start and start[tid, fid].solution_value() > 0.5),
+            (fid for fid in fids if (tid, fid) in start and model.getVal(start[tid, fid]) > 0.5),
             None,
         )
         route: list[str] = []
         while cur is not None:
             route.append(cur)
-            flight_cum[cur] = cum_hours[tid, cur].solution_value()
+            flight_cum[cur] = model.getVal(cum_hours[tid, cur])
             nxt = next(
-                (j for (i, j) in conns if i == cur and conn[tid, i, j].solution_value() > 0.5),
+                (j for (i, j) in conns if i == cur and model.getVal(conn[tid, i, j]) > 0.5),
                 None,
             )
-            if nxt is not None and (tid, cur, nxt) in maint and maint[tid, cur, nxt].solution_value() > 0.5:
+            if nxt is not None and (tid, cur, nxt) in maint and model.getVal(maint[tid, cur, nxt]) > 0.5:
                 arr_t = fmap[cur].arr_min
                 checks.append(
                     MaintenanceCheck(
@@ -164,7 +162,7 @@ def solve_maintenance_routing(data: MaintenanceData) -> MaintenanceResult:
         tail_routes[tid] = tuple(route)
 
     m_cost = len(checks) * data.maint_cost
-    total = solver.Objective().Value()
+    total = model.getObjVal()
     return MaintenanceResult(
         status="OPTIMAL",
         tail_routes=tail_routes,
